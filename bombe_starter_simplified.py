@@ -49,6 +49,15 @@ def crib_alignments(ciphertext: str, crib: str) -> list[int]:
     # TODO 1: Slide the crib over the ciphertext. Discard every offset
     # with any plaintext/ciphertext letter collision (Enigma never
     # enciphers a letter to itself). Return sorted zero-based offsets.
+    ciphertext = ciphertext.upper()
+    crib = crib.upper()
+    valid_indices = []
+    max_start = len(ciphertext) - len(crib)
+
+    for start in range(max_start + 1):
+        if all(crib[i] != ciphertext[start + i] for i in range(len(crib))):
+            valid_indices.append(start)
+    return valid_indices
     raise NotImplementedError('TODO 1: crib_alignments')
 
 
@@ -89,12 +98,20 @@ class CribMenu:
     def degrees(self) -> dict[str, int]:
         """Count incident edges; a repeated letter may make a useful test letter."""
         # TODO 2: Return the incident edge count for each letter.
-        raise NotImplementedError('TODO 2: CribMenu.degrees')
+        deg = {}
+        for _, p, c in self._edges:
+            deg[p] = deg.get(p, 0) + 1
+            deg[c] = deg.get(c, 0) + 1
+        return deg
+
+        # raise NotImplementedError('TODO 2: CribMenu.degrees')
 
     def suggested_test_letter(self) -> str:
         """Choose a frequently occurring letter in the menu (ties alphabetical)."""
         # TODO 2: Prefer the highest-degree letter; alphabetically on ties.
-        raise NotImplementedError('TODO 2: suggested_test_letter')
+        deg = self.degrees()
+        return min(deg.items(), key=lambda item: (-item[1], item[0]))[0]
+        # raise NotImplementedError('TODO 2: suggested_test_letter')
 
 
 def _core_tables(order: tuple[str, str, str], positions: str, last_index: int) -> list[tuple[int, ...]]:
@@ -110,7 +127,43 @@ def _core_tables(order: tuple[str, str, str], positions: str, last_index: int) -
     #   * for every contact x=0..25, calculate rotor-only transformation
     #     R_i(x) using forward rotor trip, reflector, backward rotor trip
     # Return a list of length last_index+1, each a tuple of 26 indices.
-    raise NotImplementedError('TODO 4: _core_tables')
+    left = Rotor(order[0], ROTOR_SPECS[order[0]][0], ROTOR_SPECS[order[0]][1], positions[0])
+    middle = Rotor(order[1], ROTOR_SPECS[order[1]][0], ROTOR_SPECS[order[1]][1], positions[1])
+    right = Rotor(order[2], ROTOR_SPECS[order[2]][0], ROTOR_SPECS[order[2]][1], positions[2])
+    reflector = Reflector(REFLECTOR_B)
+
+    tables = []
+
+    for i in range(last_index + 1):
+        # * check notch states BEFORE movement
+        middle_at_notch = middle.at_notch
+        right_at_notch = right.at_notch
+
+        # * advance the necessary rotors
+        if middle_at_notch:
+            left.advance()
+            middle.advance()
+        elif right_at_notch:
+            middle.advance()
+        right.advance()
+
+        #  * for every contact x=0..25, calculate rotor-only transformation
+        #    R_i(x) using forward rotor trip, reflector, backward rotor trip
+        row = []
+        for x in range(26):
+            c = right.forward(x)
+            c = middle.forward(c)
+            c = left.forward(c)
+            c = reflector.reflect(c)
+            c = left.backward(c)
+            c = middle.backward(c)
+            c = right.backward(c)
+            row.append(c)
+
+        tables.append(tuple(row))
+
+    return tables
+    # raise NotImplementedError('TODO 4: _core_tables')
 
 
 def _assign(mapping: dict[str, str], a: str, b: str) -> bool:
@@ -160,7 +213,7 @@ class BombeSimulator:
 
         Returns ALL matches as (order, initial windows, crib offset), sorted
         in order of exploration. Candidates can be nonunique for short cribs.
-
+U
         >>> c = make_machine(positions='ABC').process_text('HELLOWORLD')
         >>> ('I', 'II', 'III'), 'ABC', 0  # doctest: +SKIP
         """
@@ -169,10 +222,34 @@ class BombeSimulator:
         # Decrypt from index 0, since stepping before the crib still matters.
         # Return ALL matches as (order_tuple, windows, offset), in exploration
         # order, not just the first match.
-        raise NotImplementedError('TODO 3: search_no_plugboard')
+
+        if orders is None:
+            orders = permutations(ROTOR_SPECS, 3)
+        if offsets is None:
+            offsets = self.alignments()
+        if positions is None:
+            positions = ("".join(p) for p in permutations(ALPHABET, 3))
+
+        offsets = list(offsets)
+        positions = list(positions)
+        cribs_len = len(self._crib)
+        matches = []
+
+        for order in orders:
+            order = tuple(order)
+            for windows in positions:
+                machine = make_machine(positions=windows, order=order)
+                plain = machine.process_text(self._ciphertext)
+
+                for offset in offsets:
+                    if plain[offset : offset + cribs_len] == self.crib:
+                        matches.append((order, windows, offset))
+
+        return matches
+        # raise NotImplementedError('TODO 3: search_no_plugboard')
 
     def propagate(self, menu: CribMenu, order: tuple[str, str, str], positions: str,
-                  test_letter: str, guessed_partner: str, max_pairs: int = 10) -> dict:
+                test_letter: str, guessed_partner: str, max_pairs: int = 10) -> dict:
         """Propagate one hypothesis S(test_letter)=guessed_partner across menu edges.
 
         At index i, S(C_i) = R_i(S(P_i)). A deduced S(x)=y *also* requires
@@ -193,8 +270,8 @@ class BombeSimulator:
         raise NotImplementedError('TODO 5: BombeSimulator.propagate')
 
     def run_menu(self, menu: CribMenu, order: tuple[str, str, str],
-                 positions_to_try, test_letter: str | None = None,
-                 partners: str = ALPHABET, max_pairs: int = 10) -> list[dict]:
+                positions_to_try, test_letter: str | None = None,
+                partners: str = ALPHABET, max_pairs: int = 10) -> list[dict]:
         """Generate partial Bombe-inspired stops for the supplied rotor candidates.
 
         Recommended initial exercise: supply 2-5 possible initial windows, NOT
