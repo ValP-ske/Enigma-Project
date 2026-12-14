@@ -12,7 +12,6 @@ Complete TODOs 1-7. This depends on your COMPLETED Phase 1 starter module.
 
 Run public tests:
     python -m unittest -v test_bombe_public_simplified.py
-
 Examples in docstrings describe expected results and may fail until TODOs
 have been completed. Python 3.10+; standard library only.
 """
@@ -267,7 +266,35 @@ U
         # ValueError. Reject > max_pairs nontrivial swaps.
         # Return partial mapping, pair list, fixed letters, and counts of
         # checked / unresolved menu edges (see instructor specification).
-        raise NotImplementedError('TODO 5: BombeSimulator.propagate')
+        tables = _core_tables(order, positions, menu.edges[-1][0])
+
+        S = {}
+        _assign(S, test_letter, guessed_partner)
+
+        changed = True
+        while changed:
+            changed = False
+            for i, p, c in menu.edges:
+                R = tables[i]
+                if p in S:
+                    if _assign(S, c, ALPHABET[R[ALPHABET.index(S[p])]]):
+                        changed = True
+
+                if c in S:
+                    if _assign(S, p, ALPHABET[R[ALPHABET.index(S[c])]]):
+                        changed = True
+
+            if _pair_count(S) > max_pairs:
+                raise ValueError("Too many plugboard pairs")
+
+        checked = sum(1 for _, p, c in menu.edges if p in S and c in S)
+        return{
+            "mapping": dict(sorted(S.items())),
+            "pairs": tuple(sorted(a + b for a, b in S.items() if a < b)),
+            "checked_edges": checked,
+            "unresolved_edges": len(menu.edges) - checked
+        }
+        # raise NotImplementedError('TODO 5: BombeSimulator.propagate')
 
     def run_menu(self, menu: CribMenu, order: tuple[str, str, str],
                 positions_to_try, test_letter: str | None = None,
@@ -280,7 +307,27 @@ U
         # TODO 6: For each candidate starting window and each hypothesized
         # partner, call propagate(). Discard contradictions and report all
         # surviving partial hypotheses. Never claim they are complete keys.
-        raise NotImplementedError('TODO 6: BombeSimulator.run_menu')
+        if test_letter is None:
+            counts = {}
+            for _, p, c in menu.edges:
+                counts[p] = counts.get(p, 0) + 1
+                counts[c] = counts.get(c, 0) + 1
+            test_letter = max(sorted(counts), key=counts.get)
+
+        stops = []
+        for windows in positions_to_try:
+            for partner in partners:
+                try:
+                    result = self.propagate(menu, order, windows, test_letter, partner, max_pairs)
+                except ValueError:
+                    continue
+                stops.append({"order": tuple(order),
+                        "positions": windows,
+                        "test_letter": test_letter,
+                        "guessed_partner": partner,
+                        **result})
+        return stops
+        # raise NotImplementedError('TODO 6: BombeSimulator.run_menu')
 
 
 class CandidateChecker:
@@ -297,7 +344,18 @@ class CandidateChecker:
         # TODO 7: Build a fresh completed Phase 1 machine with ALL proposed
         # plugboard pairs, decrypt the ciphertext, and check its crib slice.
         # Return a dict matching the documented instructor interface.
-        raise NotImplementedError('TODO 7: CandidateChecker.check')
+
+        machine = make_machine(positions=positions, pairs=pairs, order=order)
+        plaintext = machine.process_text(self._ciphertext)
+        segment = plaintext[self.menu.offset: self.menu.offset + len(self.menu.crib)]
+        return {
+            "order": tuple(order),
+            "positions": positions,
+            "plaintext": plaintext,
+            "crib_slice": segment,
+            "matches_crib": segment == self.menu.crib
+        }
+        # raise NotImplementedError('TODO 7: CandidateChecker.check')
 
 
 def main():
@@ -308,6 +366,21 @@ def main():
     print('Ciphertext:', ciphertext)
     print('Plausible alignments:', attack.alignments())
     print('Use search_no_plugboard to recover all matching rotor positions.')
+    matches = attack.search_no_plugboard()
+    print(f"No-plugboard matches: {len(matches)}")
+    for order, windows, offset in matches:
+        print(f"No match: the message probably used a plugboard")
+
+    for order, windows, offset in matches:
+        menu = attack.menu(offset)
+        test_letter = menu.suggested_test_letter()
+        print(f"Menu at offsetr {offset}: test letter {test_letter}")
+        stops = attack.run_menu(menu, order, [windows], test_letter=test_letter)
+        for s in stops:
+            print(f"stop: {s["guessed_partner"]} | pairs={s["pairs"]} | checked={s["checked_edges"]}\n unresolved={s["unresolved_edges"]}")
+
+        result = CandidateChecker(ciphertext, 'WETTERVORHERSAGE', offset).check(order, windows)
+        print(f"crib slice: {result['crib_slice']} | matches: {result['matches_crib']}\n plaintext: result['plaintext']" )
 
 
 if __name__ == '__main__':
